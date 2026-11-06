@@ -3,7 +3,10 @@
 // connector implementations focus only on device capability mapping.
 package connectorsdk
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // FormConfig is the JSON form schema returned to the ThingsPanel frontend
 // to render the connector's configuration UI.
@@ -117,7 +120,30 @@ type ConnectorInfo struct {
 	// MQTTBroker is the MQTT broker address for publishing telemetry.
 	// Read from TP_MQTT_BROKER (preferred) or MQTT_BROKER environment variable.
 	MQTTBroker string
+	// RuntimeToken is the managed runtime identity injected by the installer/Agent.
+	// Platform requests send it as a Bearer token; it is redacted by String and GoString.
+	RuntimeToken string
 }
+
+// String redacts the runtime token so ConnectorInfo is safe to log with %v or %+v.
+func (c ConnectorInfo) String() string {
+	token := ""
+	if c.RuntimeToken != "" {
+		token = "[redacted]"
+	}
+	backendURL, mqttBroker := "", ""
+	if c.BackendURL != "" {
+		backendURL = "[set]"
+	}
+	if c.MQTTBroker != "" {
+		mqttBroker = "[set]"
+	}
+	return fmt.Sprintf("{ServiceIdentifier:%s InstanceID:%s ListenAddr:%s BackendURL:%s HeartbeatInterval:%s MQTTBroker:%s RuntimeToken:%s}",
+		c.ServiceIdentifier, c.InstanceID, c.ListenAddr, backendURL, c.HeartbeatInterval, mqttBroker, token)
+}
+
+// GoString keeps %#v from leaking the token either.
+func (c ConnectorInfo) GoString() string { return c.String() }
 
 // FromEnv populates ConnectorInfo from standard environment variables.
 //

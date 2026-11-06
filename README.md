@@ -11,8 +11,9 @@ connector implementation.
 - Receives platform notifications at `/api/v1/plugin/notification`
 - Keeps `/api/v1/notify/event` as a receive-only compatibility alias
 - Exposes `/health` for K8S readiness and liveness probes
-- Sends `POST /api/v1/plugin/heartbeat` on a configurable interval
-- Reads runtime identity and MQTT broker from environment variables
+- Sends authenticated `POST /api/v1/plugin/heartbeat` on a configurable interval
+- Provides an authenticated client for the five managed plugin entrypoints
+- Reads managed runtime identity and MQTT broker from environment variables
 - Handles graceful shutdown on SIGTERM
 
 ## Capability model
@@ -32,6 +33,26 @@ empty methods or causing a nil callback panic.
 | `CommandHandler` | Handle an optional HTTP command callback |
 | `DisconnectHandler` | Disconnect a device on platform request |
 | `NotificationHandler` | Receive platform notifications and trigger connector reconciliation |
+
+## Managed runtime identity
+
+The SDK reads the runtime token injected by the installer or Agent from
+`TP_PLUGIN_RUNTIME_TOKEN`, or from the read-only file named by
+`TP_PLUGIN_RUNTIME_TOKEN_FILE`. It sends the token only as
+`Authorization: Bearer <token>` to the five managed plugin entrypoints. The SDK
+does not send anonymous requests. `ConnectorInfo.String()` and `%#v` redact the
+runtime token and endpoint credentials.
+
+Use `Server.Platform()` to call `Heartbeat`, `DeviceConfig`, `Devices`,
+`ServiceAccessList`, or `ServiceAccess`. The methods make one request and leave
+retry policy to the connector. `IsAuthFailure(err)` identifies missing,
+rejected, expired, revoked, or out-of-scope identities; retrying the same token
+cannot fix those errors. The built-in heartbeat loop stops after such a failure
+and retries only transient errors on the next interval.
+
+The backend no longer accepts anonymous plugin heartbeats. Existing connector
+deployments must receive a managed runtime token before their heartbeat can be
+accepted.
 
 ## Connector patterns
 
@@ -142,10 +163,13 @@ client.Publish("devices/status/"+deviceID, 0, false, []byte("1")) // 1=online, 0
 | `CONNECTOR_LISTEN_ADDR` | no | `:9001` | HTTP bind address |
 | `THINGSPANEL_BACKEND_URL` | yes* | — | Backend base URL for heartbeat |
 | `CONNECTOR_HEARTBEAT_INTERVAL` | no | `30s` | How often to POST heartbeat |
+| `TP_PLUGIN_SERVICE_IDENTIFIER` | no | — | Managed service identifier; takes precedence over `CONNECTOR_SERVICE_IDENTIFIER` |
+| `TP_PLUGIN_RUNTIME_TOKEN` | one of token or file | — | Managed runtime identity; never log this value |
+| `TP_PLUGIN_RUNTIME_TOKEN_FILE` | one of token or file | — | Path to the read-only file containing the managed runtime identity |
 | `TP_MQTT_BROKER` | no† | — | MQTT broker address (preferred name) |
 | `MQTT_BROKER` | no† | — | MQTT broker address (fallback name) |
 
-*Heartbeat is disabled (with a warning) if unset.
+*Heartbeat is disabled if the backend URL, service identifier, or managed runtime token is unset.
 †`info.MQTTBroker` is empty if neither is set; connector should handle gracefully.
 
 ## Local development
@@ -173,6 +197,9 @@ curl "http://localhost:9001/api/v1/form/config"
 - Connector features are optional capability interfaces; unsupported features return 501
 - Removed SDK-owned startup device sync and the direct device add/delete/config routes
 - Heartbeat requests have a bounded HTTP timeout
+- Adds managed-runtime Bearer authentication for plugin calls and stops heartbeat retries after identity or scope rejection
+- Adds `TP_PLUGIN_RUNTIME_TOKEN`, `TP_PLUGIN_RUNTIME_TOKEN_FILE`, and `TP_PLUGIN_SERVICE_IDENTIFIER`
+- Adds `Server.Platform()` with one-attempt calls to the five managed plugin entrypoints
 
 ### v0.2.0
 - `ConnectorInfo.MQTTBroker` — reads `TP_MQTT_BROKER` / `MQTT_BROKER` from env

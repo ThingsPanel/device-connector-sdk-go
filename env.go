@@ -2,6 +2,7 @@ package connectorsdk
 
 import (
 	"os"
+	"strings"
 	"time"
 )
 
@@ -10,7 +11,8 @@ import (
 //
 // Variable mapping:
 //
-//	CONNECTOR_SERVICE_IDENTIFIER → ConnectorInfo.ServiceIdentifier
+//	TP_PLUGIN_SERVICE_IDENTIFIER (preferred) or CONNECTOR_SERVICE_IDENTIFIER → ConnectorInfo.ServiceIdentifier
+//	TP_PLUGIN_RUNTIME_TOKEN or TP_PLUGIN_RUNTIME_TOKEN_FILE → ConnectorInfo.RuntimeToken
 //	CONNECTOR_INSTANCE_ID        → ConnectorInfo.InstanceID
 //	CONNECTOR_LISTEN_ADDR        → ConnectorInfo.ListenAddr    (default ":9001")
 //	THINGSPANEL_BACKEND_URL      → ConnectorInfo.BackendURL
@@ -28,17 +30,35 @@ func fromEnv() ConnectorInfo {
 		listenAddr = ":9001"
 	}
 
+	serviceIdentifier := os.Getenv("TP_PLUGIN_SERVICE_IDENTIFIER")
+	if serviceIdentifier == "" {
+		serviceIdentifier = os.Getenv("CONNECTOR_SERVICE_IDENTIFIER")
+	}
 	mqttBroker := os.Getenv("TP_MQTT_BROKER")
 	if mqttBroker == "" {
 		mqttBroker = os.Getenv("MQTT_BROKER")
 	}
 
 	return ConnectorInfo{
-		ServiceIdentifier: os.Getenv("CONNECTOR_SERVICE_IDENTIFIER"),
+		ServiceIdentifier: serviceIdentifier,
 		InstanceID:        os.Getenv("CONNECTOR_INSTANCE_ID"),
 		ListenAddr:        listenAddr,
 		BackendURL:        os.Getenv("THINGSPANEL_BACKEND_URL"),
 		HeartbeatInterval: interval,
 		MQTTBroker:        mqttBroker,
+		RuntimeToken:      runtimeToken(),
 	}
+}
+
+// runtimeToken reads the identity injected by the installer/Agent directly or from its read-only token file.
+func runtimeToken() string {
+	if token := strings.TrimSpace(os.Getenv("TP_PLUGIN_RUNTIME_TOKEN")); token != "" {
+		return token
+	}
+	if path := strings.TrimSpace(os.Getenv("TP_PLUGIN_RUNTIME_TOKEN_FILE")); path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	return ""
 }

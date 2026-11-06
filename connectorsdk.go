@@ -1,7 +1,6 @@
 package connectorsdk
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,23 +60,21 @@ type DeviceLister interface {
 // Server wires HTTP routes and manages the heartbeat goroutine.
 // Construct with NewServer; start with Run.
 type Server struct {
-	info       ConnectorInfo
-	handler    Handler
-	mux        *http.ServeMux
-	logger     *slog.Logger
-	httpClient *http.Client
+	info     ConnectorInfo
+	handler  Handler
+	mux      *http.ServeMux
+	logger   *slog.Logger
+	platform *PlatformClient
 }
 
 // NewServer creates a server with the given identity and handler.
 func NewServer(info ConnectorInfo, handler Handler) *Server {
 	s := &Server{
-		info:    info,
-		handler: handler,
-		mux:     http.NewServeMux(),
-		logger:  slog.Default(),
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+		info:     info,
+		handler:  handler,
+		mux:      http.NewServeMux(),
+		logger:   slog.Default(),
+		platform: NewPlatformClient(info, nil),
 	}
 	s.registerRoutes()
 	return s
@@ -371,42 +368,40 @@ func (s *Server) runHeartbeat(ctx context.Context) {
 	defer ticker.Stop()
 
 	// Send once immediately so the backend sees the connector as alive on startup.
-	s.sendHeartbeat(ctx)
+	if !s.sendHeartbeat(ctx) {
+		return
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.sendHeartbeat(ctx)
+			if !s.sendHeartbeat(ctx) {
+				return
+			}
 		}
 	}
 }
 
-func (s *Server) sendHeartbeat(ctx context.Context) {
-	url := s.info.BackendURL + "/api/v1/plugin/heartbeat"
-	body, _ := json.Marshal(map[string]string{
-		"service_identifier": s.info.ServiceIdentifier,
-	})
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		s.logger.Error("heartbeat: build request", "err", err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		s.logger.Warn("heartbeat: POST failed", "url", url, "err", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 300 {
-		s.logger.Warn("heartbeat: unexpected status", "status", resp.StatusCode)
+// sendHeartbeat returns false for permanent identity/scope failures. Repeating the same request with the same token
+// cannot recover; the installer/Agent must issue a new generation or correct the scope.
+func (s *Server) sendHeartbeat(ctx context.Context) bool {
+	err := s.platform.Heartbeat(ctx)
+	switch {
+	case err == nil:
+		return true
+	case IsAuthFailure(err):
+		s.logger.Error("heartbeat stopped: managed runtime identity is missing, rejected, or out of scope", "err", err)
+		return false
+	default:
+		s.logger.Warn("heartbeat failed; will retry on the next interval", "err", err)
+		return true
 	}
 }
+
+// Platform returns the authenticated client for the five managed plugin endpoints.
+func (s *Server) Platform() *PlatformClient { return s.platform }
 
 // ─── HTTP helpers ─────────────────────────────────────────────────────────────
 
