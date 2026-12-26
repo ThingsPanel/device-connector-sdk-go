@@ -182,3 +182,9 @@ curl "http://localhost:9001/api/v1/form/config"
 
 ### v0.1.0
 - Initial release: HTTP routing, heartbeat, `Handler` interface
+
+## License
+
+The ThingsPanel-owned SDK is licensed under the [Apache License, Version 2.0](LICENSE).
+This grant also covers the identified earlier SDK versions, including `v1.1.0`;
+see [LICENSE_SCOPE.md](LICENSE_SCOPE.md) for exact commits and third-party exclusions.
